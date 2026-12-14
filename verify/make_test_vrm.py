@@ -56,7 +56,18 @@ def box_geometry():
     return pos, idx
 
 
-def build(zflip=False):
+import math
+
+# A-pose: upper arms rotated down 40 deg about Z at rest (rotation-authored,
+# the way Blender/Mixamo A-pose exports carry it). Left arm (+X side) takes
+# -40 deg, right arm -40 deg the other way so both hang down-and-out.
+APOSE_DEG = 40.0
+_s = math.sin(math.radians(APOSE_DEG) / 2)
+_c = math.cos(math.radians(APOSE_DEG) / 2)
+APOSE_ROT = {"leftUpperArm": [0, 0, -_s, _c], "rightUpperArm": [0, 0, _s, _c]}
+
+
+def build(zflip=False, apose=False):
     pos, idx = box_geometry()
     bin_parts = []
     pos_bytes = b"".join(struct.pack("<3f", *p) for p in pos)
@@ -71,6 +82,8 @@ def build(zflip=False):
     for name, parent, t in NODES:
         tt = (t[0], t[1], -t[2]) if zflip else t
         node = {"name": name, "translation": list(tt)}
+        if apose and name in APOSE_ROT:
+            node["rotation"] = APOSE_ROT[name]
         nodes.append(node)
     for i, (name, parent, _) in enumerate(NODES):
         if parent is not None:
@@ -113,10 +126,9 @@ def write_glb(path, gltf, bin_data):
     print("wrote", path, total, "bytes")
 
 
-def main():
-    out1, out0 = sys.argv[1], sys.argv[2]
+def emit(out1, out0, apose):
     # ---- VRM 1.0 ----
-    gltf, bin_data = build(zflip=False)
+    gltf, bin_data = build(zflip=False, apose=apose)
     hb = {name: {"node": i} for name, i in BONE_IDX.items()}
     gltf["extensionsUsed"] = ["VRMC_vrm"]
     gltf["extensions"] = {"VRMC_vrm": {
@@ -136,7 +148,7 @@ def main():
     write_glb(out1, gltf, bin_data)
 
     # ---- VRM 0.x (authored facing -Z) ----
-    gltf, bin_data = build(zflip=True)
+    gltf, bin_data = build(zflip=True, apose=apose)
     hb0 = [{"bone": name, "node": i, "useDefaultValues": True}
            for name, i in BONE_IDX.items()]
     gltf["extensionsUsed"] = ["VRM"]
@@ -153,6 +165,13 @@ def main():
         "materialProperties": [],
     }}
     write_glb(out0, gltf, bin_data)
+
+
+def main():
+    # args: T-pose 1.0, T-pose 0.x, A-pose 1.0, A-pose 0.x
+    out1, out0, out1a, out0a = sys.argv[1:5]
+    emit(out1, out0, apose=False)
+    emit(out1a, out0a, apose=True)
 
 
 if __name__ == "__main__":

@@ -9,13 +9,13 @@
    ============================================================ */
 
 import * as THREE from 'three';
-import { AudioEngine } from './audio.js?v=7';
-import { LimboNet, NEXUS_SERVERS, nexusServerKey, isNexusServerKey } from './net.js?v=7';
-import { CouchNet } from './couch.js?v=7';
-import { computeFlocks, meanHeading, FLOCK_R } from './flock.js?v=7';
-import { quantizeUp, estimateBpm, OnsetDetector, playSynthNote, synthNoteOn, synthNoteOff, synthAllOff, playBassNote, playDrum, playDrumSample, renderDrumKits, DRUM_KITS, drumVariantName, drumVariantCount, playPadChord, JAM_CHORDS, JAM_DRUMS, makeImpulseResponse, jamMetroClick, synthVoiceCount, createSynthFx } from './jam.js?v=7';
-import * as Avatar from './avatar.js?v=7';
-import { CueClient, cueCleanRoomCode, cueValidAdd as cueValidAddFn } from './cuelink.js?v=7';
+import { AudioEngine } from './audio.js?v=8';
+import { LimboNet, NEXUS_SERVERS, nexusServerKey, isNexusServerKey } from './net.js?v=8';
+import { CouchNet } from './couch.js?v=8';
+import { computeFlocks, meanHeading, FLOCK_R } from './flock.js?v=8';
+import { quantizeUp, estimateBpm, OnsetDetector, playSynthNote, synthNoteOn, synthNoteOff, synthAllOff, playBassNote, playDrum, playDrumSample, renderDrumKits, DRUM_KITS, drumVariantName, drumVariantCount, playPadChord, JAM_CHORDS, JAM_DRUMS, makeImpulseResponse, jamMetroClick, synthVoiceCount, createSynthFx } from './jam.js?v=8';
+import * as Avatar from './avatar.js?v=8';
+import { CueClient, cueCleanRoomCode, cueValidAdd as cueValidAddFn } from './cuelink.js?v=8';
 
 /* Build 47: the build number rides the script's own ?v= cache-bust, so
    the stamp below can never drift from what's actually running. */

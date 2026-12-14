@@ -50,14 +50,25 @@ async function goto(path) {
 }
 
 if (mode === 'shots') {
-  for (const kind of ['walkA', 'walkB', 'hover', 'swim', 'superman']) {
-    await goto(`/verify/armtest.html?shot=${kind}`);
+  const shots = [
+    // legacy build-7 set (T-pose VRM 1.0)
+    ['walkA', 'test1.vrm', 'arm-walkA.png'], ['walkB', 'test1.vrm', 'arm-walkB.png'],
+    ['hover', 'test1.vrm', 'arm-hover.png'], ['swim', 'test1.vrm', 'arm-swim.png'],
+    ['superman', 'test1.vrm', 'arm-superman.png'],
+    // build-8 T-vs-A comparison set
+    ['idle', 'test1.vrm', 'arm-T-idle.png'], ['walkA', 'test1.vrm', 'arm-T-walk.png'],
+    ['superman', 'test1.vrm', 'arm-T-superman.png'],
+    ['idle', 'test1a.vrm', 'arm-A-idle.png'], ['walkA', 'test1a.vrm', 'arm-A-walk.png'],
+    ['superman', 'test1a.vrm', 'arm-A-superman.png'],
+  ];
+  for (const [kind, file, name] of shots) {
+    await goto(`/verify/armtest.html?shot=${kind}&file=${file}`);
     await page.waitForFunction(() => document.title.startsWith('SHOT-READY') || document.title === 'ERROR', { timeout: 60000 });
     const title = await page.title();
-    if (title === 'ERROR') { console.log(kind, 'ERROR', await page.textContent('#out')); continue; }
+    if (title === 'ERROR') { console.log(kind, file, 'ERROR', await page.textContent('#out')); continue; }
     await page.waitForTimeout(350);
-    await page.screenshot({ path: `${REPO}/verify/arm-${kind}.png` });
-    console.log('shot', kind, 'ok');
+    await page.screenshot({ path: `${REPO}/verify/${name}` });
+    console.log('shot', kind, file, '->', name, 'ok');
   }
 } else {
   const path = mode === 'fly' ? '/verify/armtest.html?fly=1' : '/verify/armtest.html';

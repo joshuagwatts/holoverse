@@ -20,7 +20,16 @@
    (about X it only rolled the T-posed arm around its own length — zero
    hand travel, the "no arm animation" bug), and airborne avatars blend
    into a choosable flight pose: hover / swim / superman (FLY_STYLES),
-   picked in settings, persisted + broadcast by game.js/net.js. */
+   picked in settings, persisted + broadcast by game.js/net.js.
+
+   Build 8: imports are rest-pose aware. The pose math was tuned on a
+   T-pose, but A-pose imports rest with their upper arms already angled
+   down ~40 deg — and since every pose composes onto the rest pose, all
+   arm angles landed that much too low (idle hang -48.6 deg instead of
+   -8.6, hands 33 cm low, walk travel cut by a third). makeAvatarVisual
+   now measures each upper arm's rest elevation at load and adds the
+   droop back onto the Z (elevation) channel of every arm pose, so the
+   RESULTING pose is the intended one on either rest pose. */
 
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
@@ -155,6 +164,59 @@ export function makeAvatarVisual(loaded) {
     }
   }
 
+  /* ---- build 8: rest-pose detection + compensation ----
+     Measure each limb's REST direction from the raw skeleton (upper
+     joint -> lower joint world positions; world Y is up regardless of
+     the model's facing yaw). For the upper arms: elev = elevation of
+     the bone direction (0 = horizontal T-pose, negative = A-pose
+     droop), hang = angle from straight-down (T ~90 deg, A ~50 deg).
+     Every arm pose below funnels through swing3's Z channel, which IS
+     the elevation channel (see the swing3 note), and the resulting
+     elevation = rest elev + Z delta (mirrored on the right side) — so
+     adding the measured droop back per side (left: -elev, right:
+     +elev) makes idle droop, walk base and all three flight poses land
+     at the same resulting angles on T-pose and A-pose imports alike.
+     Each arm is measured independently; asymmetry is compensated per
+     side. Legs point straight down in both poses (tilt measured 0 deg
+     on T and A test models), but a fore/aft rest tilt beyond ~1.7 deg
+     is recentered on the leg swing's X channel the same way. */
+  const restPose = { leftArm: null, rightArm: null, leftLeg: null, rightLeg: null };
+  const zCorr = { leftUpperArm: 0, rightUpperArm: 0 };
+  let legCorrL = 0, legCorrR = 0;
+  if (vrm.humanoid) {
+    group.updateMatrixWorld(true);
+    const _a = new THREE.Vector3(), _b = new THREE.Vector3();
+    const measure = (upper, lower) => {
+      try {
+        const ua = vrm.humanoid.getRawBoneNode(upper);
+        const la = vrm.humanoid.getRawBoneNode(lower);
+        if (!ua || !la) return null;
+        ua.getWorldPosition(_a); la.getWorldPosition(_b);
+        const d = _b.sub(_a);
+        const len = d.length();
+        if (len < 1e-6) return null;
+        d.divideScalar(len);
+        const elev = Math.asin(THREE.MathUtils.clamp(d.y, -1, 1));
+        const hang = Math.acos(THREE.MathUtils.clamp(-d.y, -1, 1));
+        const hangDeg = hang * 180 / Math.PI;
+        return {
+          elev, hang, tilt: Math.atan2(d.z, -d.y),
+          elevDeg: +(elev * 180 / Math.PI).toFixed(1),
+          hangDeg: +hangDeg.toFixed(1),
+          kind: hangDeg >= 75 ? 'T-pose' : hangDeg <= 65 ? 'A-pose' : 'mid-pose',
+        };
+      } catch (e) { return null; }
+    };
+    const mL = measure('leftUpperArm', 'leftLowerArm');
+    const mR = measure('rightUpperArm', 'rightLowerArm');
+    if (mL) { restPose.leftArm = mL; zCorr.leftUpperArm = -mL.elev; }
+    if (mR) { restPose.rightArm = mR; zCorr.rightUpperArm = mR.elev; }
+    const lL = measure('leftUpperLeg', 'leftLowerLeg');
+    const lR = measure('rightUpperLeg', 'rightLowerLeg');
+    if (lL) { restPose.leftLeg = lL; if (Math.abs(lL.tilt) > 0.03) legCorrL = -lL.tilt; }
+    if (lR) { restPose.rightLeg = lR; if (Math.abs(lR.tilt) > 0.03) legCorrR = -lR.tilt; }
+  }
+
   const _q = new THREE.Quaternion();
   const _x = new THREE.Vector3(1, 0, 0);
   const _y = new THREE.Vector3(0, 1, 0);
@@ -178,17 +240,19 @@ export function makeAvatarVisual(loaded) {
   function swing3(name, xa, ya, za) {
     const b = bones[name];
     if (!b) return;
+    const z = za + (zCorr[name] || 0); // build 8: undo the model's rest droop
     _q.setFromAxisAngle(_x, xa);
     b.node.quaternion.copy(b.rest).multiply(_q);
     _q.setFromAxisAngle(_y, ya);
     b.node.quaternion.multiply(_q);
-    _q.setFromAxisAngle(_z, za);
+    _q.setFromAxisAngle(_z, z);
     b.node.quaternion.multiply(_q);
   }
 
   return {
     group,
     height: AVATAR_H,
+    restPose, // build 8: per-limb rest measurement (elevDeg/hangDeg/kind)
     setFlyStyle(s) { if (FLY_STYLES.includes(s)) flyStyle = s; },
     getFlyStyle() { return flyStyle; },
     /* speed: horizontal speed (units/s); dt: seconds; t: clock seconds.
@@ -275,8 +339,8 @@ export function makeAvatarVisual(loaded) {
 
       swing3('leftUpperArm', L(uaXL, fUaXL), L(uaYL, fUaYL), L(uaZL, fUaZL));
       swing3('rightUpperArm', L(uaXR, fUaXR), L(uaYR, fUaYR), L(uaZR, fUaZR));
-      swing('leftUpperLeg', _x, L(ulL, fUlL));
-      swing('rightUpperLeg', _x, L(ulR, fUlR));
+      swing('leftUpperLeg', _x, L(ulL, fUlL) + legCorrL);
+      swing('rightUpperLeg', _x, L(ulR, fUlR) + legCorrR);
       swing('leftLowerLeg', _x, L(llL, fLlL));
       swing('rightLowerLeg', _x, L(llR, fLlR));
       swing('leftLowerArm', _y, L(laYL, fLaYL));

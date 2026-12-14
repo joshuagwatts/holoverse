@@ -481,3 +481,39 @@ BUILD 7 (avatar animation):
   Pose screenshots: verify/arm-hover.png, arm-swim.png, arm-superman.png.
   verify/smoke.mjs: real index.html boots clean, picker + persistence
   pass, 0 page errors.
+
+BUILD 8 (pose-aware VRM import):
+- NEW: VRM import distinguishes T-pose from A-pose and adjusts. The
+  build-7 pose math was tuned on a T-pose, but A-pose imports rest with
+  the upper arms already angled down ~40 deg; since every procedural
+  pose composes onto the rest pose, their idle/walk/fly arm angles all
+  landed 40 deg too low (measured pre-fix on synthetic A-pose models:
+  idle hang -48.6 deg instead of -8.6, hands 33 cm low, walk hand
+  travel 0.33 m instead of 0.49 m).
+- Detection (js/avatar.js makeAvatarVisual): each upper arm's REST
+  direction is measured from the raw skeleton (upper->lower joint
+  world positions) — elevation (0 = horizontal) and hang angle from
+  straight-down (T ~90 deg, A ~50 deg) classify the pose, and the
+  continuous measured angle is kept per arm (no symmetry assumed).
+  Exposed on the visual as visual.restPose.
+- Compensation: every arm pose funnels through swing3's Z channel,
+  which is the elevation channel, and resulting elevation = rest
+  elevation + Z delta (mirrored sign on the right) — so the measured
+  droop is added back per side (left: -elev, right: +elev), making
+  idle droop, walk base and Hover/Swim/Superman land at the same
+  resulting angles on either rest pose. Legs verified unaffected
+  (upper legs point straight down in both poses; rest tilt measured
+  0 deg on all test models) — a gated guard recenters a fore/aft leg
+  rest tilt >~1.7 deg on the swing's X channel if a real import has
+  one; inert on vertical-legged models.
+- Verified (verify/make_test_vrm.py now also emits A-pose variants —
+  upper arms rotation-authored 40 deg down — for VRM 1.0 and 0.x;
+  verify/armtest.html/.mjs): A-pose idle -8.6 deg and hand height
+  match T-pose within 1 mm; walk hand travel 0.477/0.478 m vs T
+  0.487 m, phase corr -0.996; flight arm elevations identical T vs A
+  (hover -31.5 deg, swim mean/range equal, superman R +43.8 / L -61.7
+  deg, hand positions to the cm). T-pose build-7 numbers unchanged
+  (0.487 m, corr -0.997). Screenshots: verify/arm-T-idle.png,
+  arm-A-idle.png, arm-T-walk.png, arm-A-walk.png, arm-T-superman.png,
+  arm-A-superman.png. verify/smoke.mjs: boot + fly-style picker pass,
+  0 page errors.
