@@ -1,0 +1,202 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>armtest</title>
+<script type="importmap">
+{ "imports": {
+  "three": "./vendor/three.module.js",
+  "three/addons/": "./vendor/",
+  "@pixiv/three-vrm": "../js/vendor/three-vrm.module.min.js"
+} }
+</script>
+<style>html,body{margin:0;background:#0b0b18}canvas{display:block}</style>
+</head><body>
+<pre id="out">running…</pre>
+<script type="module">
+import * as THREE from 'three';
+import * as Avatar from '../js/avatar.js?v=6';
+
+const out = document.getElementById('out');
+const params = new URLSearchParams(location.search);
+const shot = params.get('shot');
+const log = (o) => { out.textContent = typeof o === 'string' ? o : JSON.stringify(o, null, 1); };
+
+function gpos(visual, vrm, boneName) {
+  const n = vrm.humanoid.getRawBoneNode(boneName);
+  const v = new THREE.Vector3();
+  n.getWorldPosition(v);
+  return visual.group.worldToLocal(v.clone());
+}
+
+/* thin segment boxes on the RAW bones so screenshots show the pose */
+function addSegments(vrm) {
+  const pairs = [
+    ['hips','spine',0x888899],['spine','chest',0x888899],['chest','neck',0x888899],['neck','head',0xccccdd],
+    ['chest','leftShoulder',0x888899],['chest','rightShoulder',0x888899],
+    ['leftShoulder','leftUpperArm',0x39c2ff],['leftUpperArm','leftLowerArm',0x39c2ff],['leftLowerArm','leftHand',0x39c2ff],
+    ['rightShoulder','rightUpperArm',0x1f7fff],['rightUpperArm','rightLowerArm',0x1f7fff],['rightLowerArm','rightHand',0x1f7fff],
+    ['leftUpperLeg','leftLowerLeg',0xff9f2e],['leftLowerLeg','leftFoot',0xff9f2e],
+    ['rightUpperLeg','rightLowerLeg',0xd96f00],['rightLowerLeg','rightFoot',0xd96f00],
+  ];
+  const up = new THREE.Vector3(0, 1, 0);
+  for (const [a, b, color] of pairs) {
+    const na = vrm.humanoid.getRawBoneNode(a), nb = vrm.humanoid.getRawBoneNode(b);
+    if (!na || !nb) continue;
+    const dir = nb.position.clone();
+    const len = dir.length();
+    if (len < 0.01) continue;
+    const m = new THREE.Mesh(new THREE.BoxGeometry(0.055, 1, 0.055),
+      new THREE.MeshBasicMaterial({ color }));
+    m.scale.y = len;
+    m.position.copy(dir).multiplyScalar(0.5);
+    m.quaternion.setFromUnitVectors(up, dir.clone().normalize());
+    na.add(m);
+  }
+  const head = vrm.humanoid.getRawBoneNode('head');
+  if (head) head.add(new THREE.Mesh(new THREE.SphereGeometry(0.11, 12, 10),
+    new THREE.MeshBasicMaterial({ color: 0xf2d5b8 })));
+}
+
+async function load(file) {
+  const buf = await (await fetch(file)).arrayBuffer();
+  const loaded = await Avatar.loadVRM(buf);
+  const visual = Avatar.makeAvatarVisual(loaded);
+  return { loaded, visual, vrm: loaded.vrm };
+}
+
+function range(samples, key) {
+  let mn = 1e9, mx = -1e9;
+  for (const s of samples) { mn = Math.min(mn, s[key]); mx = Math.max(mx, s[key]); }
+  return +(mx - mn).toFixed(3);
+}
+
+async function metrics(file) {
+  const { visual, vrm } = await load(file);
+  const scene = new THREE.Scene();
+  scene.add(visual.group);
+  scene.updateMatrixWorld(true);
+
+  /* ---- axis probe: rotate normalized leftUpperArm 0.5 rad per axis ---- */
+  const bone = vrm.humanoid.getNormalizedBoneNode('leftUpperArm');
+  const rest = bone.quaternion.clone();
+  const base = gpos(visual, vrm, 'leftHand');
+  const probe = {};
+  for (const [axisName, axis] of [['x', new THREE.Vector3(1,0,0)], ['y', new THREE.Vector3(0,1,0)], ['z', new THREE.Vector3(0,0,1)]]) {
+    for (const sgn of [1, -1]) {
+      bone.quaternion.copy(rest).multiply(new THREE.Quaternion().setFromAxisAngle(axis, 0.5 * sgn));
+      vrm.update(0);
+      scene.updateMatrixWorld(true);
+      const p = gpos(visual, vrm, 'leftHand');
+      probe[axisName + (sgn > 0 ? '+' : '-')] = {
+        dx: +(p.x - base.x).toFixed(3), dy: +(p.y - base.y).toFixed(3), dz: +(p.z - base.z).toFixed(3),
+      };
+    }
+  }
+  bone.quaternion.copy(rest);
+  vrm.update(0);
+
+  /* ---- walk cycle via the real visual.update ---- */
+  const dt = 1 / 60;
+  const samples = [];
+  for (let i = 0; i < 240; i++) {
+    visual.update(dt, 3, i * dt);
+    scene.updateMatrixWorld(true);
+    samples.push({
+      lh: gpos(visual, vrm, 'leftHand'), rh: gpos(visual, vrm, 'rightHand'),
+      lf: gpos(visual, vrm, 'leftFoot'),
+    });
+  }
+  // opposite-phase check: correlate left-hand z with left-foot z
+  const mz = (arr) => arr.reduce((a, s) => a + s, 0) / arr.length;
+  const lhz = samples.map(s => s.lh.z), lfz = samples.map(s => s.lf.z);
+  const m1 = mz(lhz), m2 = mz(lfz);
+  let cov = 0, v1 = 0, v2 = 0;
+  for (let i = 0; i < samples.length; i++) { cov += (lhz[i]-m1)*(lfz[i]-m2); v1 += (lhz[i]-m1)**2; v2 += (lfz[i]-m2)**2; }
+  const corr = +(cov / Math.sqrt(v1 * v2 || 1)).toFixed(3);
+  return {
+    file,
+    axisProbe_leftHand_displacement: probe,
+    walk: {
+      leftHand_zRange: range(samples.map(s => s.lh), 'z'), leftHand_yRange: range(samples.map(s => s.lh), 'y'),
+      rightHand_zRange: range(samples.map(s => s.rh), 'z'),
+      leftFoot_zRange: range(samples.map(s => s.lf), 'z'), leftFoot_yRange: range(samples.map(s => s.lf), 'y'),
+      corr_leftHandZ_vs_leftFootZ: corr, // want strongly NEGATIVE (arms opposite legs)
+    },
+  };
+}
+
+async function metricsFly(file) {
+  const { visual, vrm } = await load(file);
+  const scene = new THREE.Scene();
+  scene.add(visual.group);
+  const res = { file, styles: {} };
+  for (const style of ['hover', 'swim', 'superman']) {
+    if (visual.setFlyStyle) visual.setFlyStyle(style);
+    const dt = 1 / 60;
+    for (let i = 0; i < 180; i++) {
+      visual.update(dt, 8, i * dt, { fly: 1, vy: style === 'superman' ? 0 : 1.5, sp3: 9 });
+      scene.updateMatrixWorld(true);
+    }
+    const rootNode = visual.group.children[0];
+    // sample over a second for bob/swim ranges
+    const hs = [];
+    for (let i = 0; i < 60; i++) {
+      visual.update(dt, 8, 3 + i * dt, { fly: 1, vy: style === 'superman' ? 0 : 1.5, sp3: 9 });
+      scene.updateMatrixWorld(true);
+      hs.push({ lh: gpos(visual, vrm, 'leftHand'), rh: gpos(visual, vrm, 'rightHand') });
+    }
+    res.styles[style] = {
+      rootPitchX: +rootNode.rotation.x.toFixed(3),
+      leftHand: (() => { const p = gpos(visual, vrm, 'leftHand'); return { x: +p.x.toFixed(2), y: +p.y.toFixed(2), z: +p.z.toFixed(2) }; })(),
+      rightHand: (() => { const p = gpos(visual, vrm, 'rightHand'); return { x: +p.x.toFixed(2), y: +p.y.toFixed(2), z: +p.z.toFixed(2) }; })(),
+      leftHand_zRange1s: range(hs.map(s => s.lh), 'z'), leftHand_yRange1s: range(hs.map(s => s.lh), 'y'),
+      rightHand_zRange1s: range(hs.map(s => s.rh), 'z'),
+    };
+  }
+  return res;
+}
+
+async function doShot(kind) {
+  const { visual, vrm } = await load('test1.vrm');
+  vrm.scene.traverse((o) => { if (o.name === 'bounds') o.visible = false; });
+  addSegments(vrm);
+  const scene = new THREE.Scene();
+  scene.add(visual.group);
+  const dt = 1 / 60;
+  const step = (n, speed, opts) => { for (let i = 0; i < n; i++) visual.update(dt, speed, i * dt, opts); };
+  if (kind === 'walkA') step(17, 3);
+  else if (kind === 'walkB') step(50, 3);
+  else if (kind === 'hover') { if (visual.setFlyStyle) visual.setFlyStyle('hover'); step(180, 8, { fly: 1, vy: 1.5, sp3: 9 }); }
+  else if (kind === 'swim') { if (visual.setFlyStyle) visual.setFlyStyle('swim'); step(200, 8, { fly: 1, vy: 1.5, sp3: 9 }); }
+  else if (kind === 'superman') { if (visual.setFlyStyle) visual.setFlyStyle('superman'); step(180, 10, { fly: 1, vy: 0, sp3: 11 }); }
+  scene.updateMatrixWorld(true);
+  const renderer = new THREE.WebGLRenderer({ antialias: true });
+  renderer.setSize(640, 640);
+  renderer.setClearColor(0x0b0b18);
+  document.body.appendChild(renderer.domElement);
+  out.style.display = 'none';
+  const cam = new THREE.PerspectiveCamera(42, 1, 0.1, 50);
+  if (kind === 'swim' || kind === 'superman') {
+    cam.position.set(3.6, 0.7, 1.0);
+    cam.lookAt(0, -0.05, 0.55); // prone bodies pitch forward (+Z) about the feet
+  } else {
+    cam.position.set(3.1, 0.5, 1.5);
+    cam.lookAt(0, -0.05, 0);
+  }
+  renderer.render(scene, cam);
+  document.title = 'SHOT-READY ' + kind;
+}
+
+try {
+  if (shot) await doShot(shot);
+  else if (params.get('fly')) { log(await metricsFly('test1.vrm')); document.title = 'METRICS-DONE'; }
+  else {
+    const r1 = await metrics('test1.vrm');
+    const r0 = await metrics('test0.vrm');
+    log({ vrm1: r1, vrm0: r0 });
+    document.title = 'METRICS-DONE';
+  }
+} catch (e) {
+  log('ERROR: ' + (e && e.stack || e));
+  document.title = 'ERROR';
+}
+</script>
+</body></html>

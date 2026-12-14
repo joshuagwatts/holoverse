@@ -585,6 +585,7 @@ export class LimboNet {
     this.cosmetics = null; // () => ({s: skinId, h: hatId, t: trailStyle, c: trailHex6}) — set by game.js
     this.onWispCb = null; // (peerId, {p:[x,y,z], n:name, s:skin, h:hat, cid})
     this.avatarMeta = null; // HOLOVERSE: () => ({h: hash16, n: filename}) — set by game.js; rides the wisp payload as `a`
+    this.flyStyle = null; // HOLOVERSE build 7: () => index into Avatar.FLY_STYLES — set by game.js; rides the wisp payload as `fs`
     this.onAvatarReqCb = null; // (peerId, {h}) — a peer wants our VRM file
     this.onAvatarChunkCb = null; // (peerId, {h, i, n, data}) — VRM slices arriving
     this.onChatCb = null; // ({n:name, t:text}, peerId)
@@ -2019,6 +2020,12 @@ export class LimboNet {
       try {
         const am = (typeof this.avatarMeta === 'function') ? this.avatarMeta() : null;
         if (am && am.h) wisp.a = { h: String(am.h).slice(0, 16), n: String(am.n || 'avatar.vrm').slice(0, 48) };
+      } catch (e) { /* ignore */ }
+      // HOLOVERSE build 7: our flight style, so peers pose our avatar
+      // the way we picked (hover / swim / superman).
+      try {
+        const fs = (typeof this.flyStyle === 'function') ? this.flyStyle() : null;
+        if (typeof fs === 'number' && isFinite(fs)) wisp.fs = fs | 0;
       } catch (e) { /* ignore */ }
       // HOLOVERSE build 4: in the Endless Box, advertise our depth so
       // peers can render us at the right scale (same depth = normal,

@@ -9,13 +9,13 @@
    ============================================================ */
 
 import * as THREE from 'three';
-import { AudioEngine } from './audio.js?v=6';
-import { LimboNet, NEXUS_SERVERS, nexusServerKey, isNexusServerKey } from './net.js?v=6';
-import { CouchNet } from './couch.js?v=6';
-import { computeFlocks, meanHeading, FLOCK_R } from './flock.js?v=6';
-import { quantizeUp, estimateBpm, OnsetDetector, playSynthNote, synthNoteOn, synthNoteOff, synthAllOff, playBassNote, playDrum, playDrumSample, renderDrumKits, DRUM_KITS, drumVariantName, drumVariantCount, playPadChord, JAM_CHORDS, JAM_DRUMS, makeImpulseResponse, jamMetroClick, synthVoiceCount, createSynthFx } from './jam.js?v=6';
-import * as Avatar from './avatar.js?v=6';
-import { CueClient, cueCleanRoomCode, cueValidAdd as cueValidAddFn } from './cuelink.js?v=6';
+import { AudioEngine } from './audio.js?v=7';
+import { LimboNet, NEXUS_SERVERS, nexusServerKey, isNexusServerKey } from './net.js?v=7';
+import { CouchNet } from './couch.js?v=7';
+import { computeFlocks, meanHeading, FLOCK_R } from './flock.js?v=7';
+import { quantizeUp, estimateBpm, OnsetDetector, playSynthNote, synthNoteOn, synthNoteOff, synthAllOff, playBassNote, playDrum, playDrumSample, renderDrumKits, DRUM_KITS, drumVariantName, drumVariantCount, playPadChord, JAM_CHORDS, JAM_DRUMS, makeImpulseResponse, jamMetroClick, synthVoiceCount, createSynthFx } from './jam.js?v=7';
+import * as Avatar from './avatar.js?v=7';
+import { CueClient, cueCleanRoomCode, cueValidAdd as cueValidAddFn } from './cuelink.js?v=7';
 
 /* Build 47: the build number rides the script's own ?v= cache-bust, so
    the stamp below can never drift from what's actually running. */
@@ -14902,6 +14902,35 @@ function avatarStatus(msg) {
   if (el) el.textContent = 'avatar: ' + msg;
 }
 
+/* HOLOVERSE build 7: flight-style picker (settings → AVATAR → FLIGHT
+   STYLE). Persisted like the other prefs; broadcast via net.js `fs` so
+   the room sees the pose you picked. Default: hover. */
+const FLY_STYLE_KEY = 'holo_flystyle';
+let myFlyStyle = 'hover';
+try {
+  const s = localStorage.getItem(FLY_STYLE_KEY);
+  if (Avatar.FLY_STYLES.includes(s)) myFlyStyle = s;
+} catch (e) { /* ignore */ }
+function renderFlyStyleRow() {
+  const row = document.getElementById('fly-style-row');
+  if (!row) return;
+  row.innerHTML = '';
+  for (const id of Avatar.FLY_STYLES) {
+    const b = document.createElement('button');
+    b.className = 'wisp-hat' + (myFlyStyle === id ? ' equipped' : '');
+    b.textContent = Avatar.FLY_STYLE_NAMES[id];
+    b.title = 'fly like this: ' + Avatar.FLY_STYLE_NAMES[id].toLowerCase();
+    b.addEventListener('click', () => {
+      myFlyStyle = id;
+      try { localStorage.setItem(FLY_STYLE_KEY, id); } catch (e) { /* ignore */ }
+      if (myAvatar && myAvatar.visual) myAvatar.visual.setFlyStyle(id);
+      renderFlyStyleRow(); b.blur();
+    });
+    row.appendChild(b);
+  }
+}
+renderFlyStyleRow();
+
 async function attachLocalAvatar(buffer, name) {
   const loaded = await Avatar.loadVRM(buffer); // throws on a bad file — old body survives
   if (myAvatar && myAvatar.visual) {
@@ -14909,6 +14938,7 @@ async function attachLocalAvatar(buffer, name) {
     myAvatar.visual.dispose();
   }
   const visual = Avatar.makeAvatarVisual(loaded);
+  visual.setFlyStyle(myFlyStyle);
   localAvatarHolder.add(visual.group);
   myAvatar = { name, visual };
   myAvatarBuf = buffer;
@@ -15094,6 +15124,7 @@ net.onAvatarChunkCb = (peerId, d) => {
   });
 }
 net.avatarMeta = () => (myAvatar && myAvatarH16) ? { h: myAvatarH16, n: myAvatar.name } : null;
+net.flyStyle = () => Avatar.FLY_STYLES.indexOf(myFlyStyle);
 /* HOLOVERSE build 4: our Endless Box depth rides the wisp (net.js `e`). */
 net.endlessDepth = () => (active && active.key === ENDLESS_ROOM_KEY) ? endless.depth : 0;
 bootAvatar();
@@ -15248,6 +15279,7 @@ function handleWisp(id, d) {
     if (pv.trailObj) pv.trailObj.clear(pv.group.position);
   }
   peerAvatarReconcile(pv, d.a); // HOLOVERSE: their VRM, if they carry one
+  if (typeof d.fs === 'number') pv.flyStyle = Avatar.FLY_STYLES[d.fs] || 'hover'; // build 7: their flight style
 }
 
 /* Remove a drifter's visual + room traces. `announce` distinguishes a
@@ -15833,9 +15865,16 @@ function loop() {
       if (pv.avatarVisual) {
         const dx = pv.group.position.x - pv._prevPos.x;
         const dz = pv.group.position.z - pv._prevPos.z;
+        const dyv = dt > 0 ? (pv.group.position.y - pv._prevPos.y) / dt : 0;
         const spd = dt > 0 ? Math.hypot(dx, dz) / dt : 0;
         if (spd > 0.4) pv.avatarHolder.rotation.y = Math.atan2(dx, dz);
-        pv.avatarVisual.update(dt, Math.min(spd, 14), t);
+        // build 7: their flight pose, from their motion + their picked style
+        const sp3p = Math.hypot(spd, dyv);
+        const flyP = Math.max(
+          Math.min(1, Math.max(0, Math.abs(dyv) - 0.6) / 1.8),
+          Math.min(1, Math.max(0, sp3p - 6.5) / 5));
+        if (pv.flyStyle && pv.avatarVisual.setFlyStyle) pv.avatarVisual.setFlyStyle(pv.flyStyle);
+        pv.avatarVisual.update(dt, Math.min(spd, 14), t, { fly: flyP, vy: dyv, sp3: sp3p });
       }
       pv._prevPos.copy(pv.group.position);
       if (pv.bubble) {
@@ -15859,7 +15898,12 @@ function loop() {
       const spd = Math.hypot(vel.x, vel.z);
       if (spd > 0.6) localAvatarHolder.rotation.y = Math.atan2(vel.x / spd, vel.z / spd);
       else if (typeof _fwd !== 'undefined') localAvatarHolder.rotation.y = Math.atan2(_fwd.x, _fwd.z);
-      myAvatar.visual.update(dt, spd, t);
+      // build 7: airborne amount for the flight pose — rising/falling or
+      // moving fast reads as flight; slow drift near the floor stays a walk.
+      const flyF = Math.max(
+        Math.min(1, Math.max(0, Math.abs(vel.y) - 0.6) / 1.8),
+        Math.min(1, Math.max(0, vel.length() - 6.5) / 5));
+      myAvatar.visual.update(dt, spd, t, { fly: flyF, vy: vel.y, sp3: vel.length() });
     }
   }
 

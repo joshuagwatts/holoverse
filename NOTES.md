@@ -457,3 +457,27 @@ holoverse-zones: all behaviors correct, 0 page errors.
 
 
 
+BUILD 7 (avatar animation):
+- FIX: imported VRMs showed no walk animation on the arms. Root cause
+  (measured, verify/armtest): in three-vrm's normalized rig a T-posed
+  upper arm POINTS along local X, so the old X-axis swing only rolled
+  the arm around its own length — 0.00 m of hand travel per cycle,
+  while legs (pointing down) swung 0.58 m. Arms now sweep about Y
+  (0.26 m hand travel per 0.5 rad probe), both arms on the same signed
+  angle so the mirrored rig counter-swings them against the legs
+  (hand-vs-foot phase correlation -0.997), elbows curl about Y, plus a
+  slight Z droop. Verified on synthetic VRM 1.0 and 0.x models through
+  the real loadVRM path (verify/make_test_vrm.py + armtest.html/.mjs;
+  screenshots verify/arm-walkA/B.png).
+- NEW: choosable flight styles for airborne avatars — Hover (upright,
+  bob, arms relaxed), Swim (prone, freestyle arm cycle + flutter kick),
+  Superman (body pitched along velocity, right fist past the head,
+  left arm pinned back). Picker in settings -> AVATAR -> FLIGHT STYLE,
+  persisted in localStorage 'holo_flystyle' (default Hover), applied
+  via Avatar.makeAvatarVisual().setFlyStyle, and broadcast on the wisp
+  payload as `fs` (net.flyStyle callback, same pattern as avatarMeta)
+  so peers pose your avatar with your pick. Flight amount is derived
+  from real motion (vertical speed / total speed) on both sides.
+  Pose screenshots: verify/arm-hover.png, arm-swim.png, arm-superman.png.
+  verify/smoke.mjs: real index.html boots clean, picker + persistence
+  pass, 0 page errors.
